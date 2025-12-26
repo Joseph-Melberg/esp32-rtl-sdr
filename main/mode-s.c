@@ -818,6 +818,7 @@ void mode_s_detect(mode_s_t *self, uint16_t *mag, uint32_t maglen, mode_s_callba
             if (self->check_crc == 0 || mm.crcok)
             {
                 cb(self, &mm);
+                
             }
         }
 

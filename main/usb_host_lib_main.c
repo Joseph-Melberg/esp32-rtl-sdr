@@ -12,6 +12,8 @@
 #include "esp_intr_alloc.h"
 #include "usb/usb_host.h"
 #include "driver/gpio.h"
+#include <wifi_config.h>
+#include "mqttclient.h"
 
 #define HOST_LIB_TASK_PRIORITY 2
 #define CLASS_TASK_PRIORITY 3
@@ -160,9 +162,51 @@ static void usb_host_lib_task(void *arg)
     ESP_ERROR_CHECK(usb_host_uninstall());
     vTaskSuspend(NULL);
 }
+#define BUTTON_GPIO 46
+void gpio_init() {
+    // LED setup
 
-void app_main(void)
+    // Knop setup
+    gpio_config_t io_conf = {
+            .pin_bit_mask = 1ULL << BUTTON_GPIO,
+                    .mode = GPIO_MODE_INPUT,
+                    .pull_up_en = GPIO_PULLUP_ENABLE,
+                    .pull_down_en = GPIO_PULLDOWN_DISABLE,
+                    .intr_type = GPIO_INTR_DISABLE
+    };
+    gpio_config(&io_conf);
+}
+
+void button_task(void *pvParameter) {
+    ESP_LOGI(TAG, "Button task started");
+    while (1) {
+        ESP_LOGI(TAG, "[APP] Free memory: %ld bytes", esp_get_free_heap_size());
+
+        bool state = gpio_get_level(BUTTON_GPIO);
+        ESP_LOGI(TAG, "Button GPIO level: %d", state);
+        if (!state) {
+            ESP_LOGW(TAG, "BUTTON PRESSED → RESET WIFI");
+            wifi_config_reset();  // bevat al een esp_restart()
+            esp_restart();
+        }
+        // send_mqtt("hello");
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+}
+static volatile bool ready = false;
+void on_wifi_ready()
 {
+    ESP_LOGW(TAG, "YOOOOO");
+    ready = true;
+}
+// Task voor knopdetectie
+
+#define DEVICE_NAME "Hello"
+
+
+void after_internet()
+{
+
     ESP_LOGI(TAG, "USB host library example");
 
     // Init BOOT button: Pressing the button simulates app request to exit
@@ -241,3 +285,19 @@ void app_main(void)
     vQueueDelete(app_event_queue);
     ESP_LOGI(TAG, "End of the example");
 }
+void app_main(void)
+{
+    gpio_init();
+    xTaskCreate(button_task, "button_task", 1024*2, NULL, 10, NULL);
+    wifi_config_init(DEVICE_NAME, NULL, on_wifi_ready);
+    while(!ready)
+    {
+        vTaskDelay(pdMS_TO_TICKS(500));
+
+    ESP_LOGI(TAG, "End of the example");
+    }
+xTaskCreate(mqtt_task, "mqtt_task", 2048, NULL, 10, NULL);
+
+    after_internet();
+}
+
