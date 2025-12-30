@@ -163,48 +163,68 @@ static void usb_host_lib_task(void *arg)
     vTaskSuspend(NULL);
 }
 #define BUTTON_GPIO 46
-void gpio_init() {
+void gpio_init()
+{
     // LED setup
 
     // Knop setup
     gpio_config_t io_conf = {
-            .pin_bit_mask = 1ULL << BUTTON_GPIO,
-                    .mode = GPIO_MODE_INPUT,
-                    .pull_up_en = GPIO_PULLUP_ENABLE,
-                    .pull_down_en = GPIO_PULLDOWN_DISABLE,
-                    .intr_type = GPIO_INTR_DISABLE
-    };
+        .pin_bit_mask = 1ULL << BUTTON_GPIO,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE};
     gpio_config(&io_conf);
 }
 
-void button_task(void *pvParameter) {
+void button_task(void *pvParameter)
+{
     ESP_LOGI(TAG, "Button task started");
-    while (1) {
+    while (1)
+    {
         ESP_LOGI(TAG, "[APP] Free memory: %ld bytes", esp_get_free_heap_size());
 
         bool state = gpio_get_level(BUTTON_GPIO);
         ESP_LOGI(TAG, "Button GPIO level: %d", state);
-        if (!state) {
+        if (!state)
+        {
             ESP_LOGW(TAG, "BUTTON PRESSED → RESET WIFI");
-            wifi_config_reset();  // bevat al een esp_restart()
+            wifi_config_reset(); // bevat al een esp_restart()
             esp_restart();
         }
         // send_mqtt("hello");
         vTaskDelay(pdMS_TO_TICKS(500));
     }
 }
-static volatile bool ready = false;
+static volatile bool wifi_ready = false;
 void on_wifi_ready()
 {
     ESP_LOGW(TAG, "YOOOOO");
-    ready = true;
+    wifi_ready = true;
+}
+#define DEVICE_NAME "planenode"
+void setup_wifi()
+{
+    xTaskCreate(button_task, "button_task", 1024 * 2, NULL, 10, NULL);
+    wifi_config_init(DEVICE_NAME, NULL, on_wifi_ready);
+    while (!wifi_ready)
+    {
+        vTaskDelay(pdMS_TO_TICKS(500));
+
+        ESP_LOGI(TAG, "waiting for wifi");
+    }
 }
 // Task voor knopdetectie
 
-#define DEVICE_NAME "Hello"
+static int ota_checked;
 
+void check_for_ota()
+{
 
-void after_internet()
+    ota_checked = 1;
+}
+
+void plane_stuff()
 {
 
     ESP_LOGI(TAG, "USB host library example");
@@ -285,19 +305,22 @@ void after_internet()
     vQueueDelete(app_event_queue);
     ESP_LOGI(TAG, "End of the example");
 }
-void app_main(void)
+void setup_mqtt()
 {
-    gpio_init();
-    xTaskCreate(button_task, "button_task", 1024*2, NULL, 10, NULL);
-    wifi_config_init(DEVICE_NAME, NULL, on_wifi_ready);
-    while(!ready)
+    xTaskCreate(mqtt_task, "mqtt_task", 2048, NULL, 10, NULL);
+    while (!mqtt_is_ready())
     {
         vTaskDelay(pdMS_TO_TICKS(500));
 
-    ESP_LOGI(TAG, "End of the example");
+        ESP_LOGI(TAG, "waiting for mqtt");    
     }
-xTaskCreate(mqtt_task, "mqtt_task", 2048, NULL, 10, NULL);
-
-    after_internet();
 }
+void app_main(void)
+{
+    gpio_init();
+    setup_wifi();
+    setup_mqtt();
 
+    check_for_ota();
+    plane_stuff();
+}

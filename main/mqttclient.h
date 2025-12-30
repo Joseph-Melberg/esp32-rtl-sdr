@@ -7,5 +7,6 @@ void init_mqtt();
 extern struct mode_s_msg;
 void enqueue_message(struct mode_s_msg* message);
 
-extern int mqtt_ready;
+int mqtt_is_ready();
+
 #endif
