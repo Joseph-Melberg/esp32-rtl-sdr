@@ -29,68 +29,10 @@ esp_mqtt_client_config_t mqtt5_cfg = {
 static const char *TAG = "mqtt5_example";
 
 static esp_mqtt_client_handle_t client;
-static void mqtt5_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data)
-{
-    ESP_LOGD(TAG, "Event dispatched from event loop base=%s, event_id=%" PRIi32, base, event_id);
-    esp_mqtt_event_handle_t event = event_data;
-    esp_mqtt_client_handle_t client = event->client;
-    int msg_id;
-    ESP_LOGD(TAG, "free heap size is %" PRIu32 ", minimum %" PRIu32, esp_get_free_heap_size(),
-             esp_get_minimum_free_heap_size());
 
-    switch ((esp_mqtt_event_id_t)event_id)
-    {
-    case MQTT_EVENT_CONNECTED:
-        ESP_LOGI(TAG, "MQTT_EVENT_CONNECTED");
-        msg_id = esp_mqtt_client_publish(client, "topic/qos1", "data_3", 0, 1, 1);
-        ESP_LOGI(TAG, "sent publish successful, msg_id=%d", msg_id);
-        break;
-
-    case MQTT_EVENT_DISCONNECTED:
-        ESP_LOGI(TAG, "MQTT_EVENT_DISCONNECTED");
-        break;
-
-    case MQTT_EVENT_SUBSCRIBED:
-        ESP_LOGI(TAG, "MQTT_EVENT_SUBSCRIBED, msg_id=%d, reason code=0x%02x ", event->msg_id, (uint8_t)*event->data);
-        msg_id = esp_mqtt_client_publish(client, "topic/qos0", "data", 0, 0, 0);
-        ESP_LOGI(TAG, "sent publish successful, msg_id=%d", msg_id);
-        break;
-
-    case MQTT_EVENT_UNSUBSCRIBED:
-        ESP_LOGI(TAG, "MQTT_EVENT_UNSUBSCRIBED, msg_id=%d", event->msg_id);
-        esp_mqtt_client_disconnect(client);
-        break;
-
-    case MQTT_EVENT_PUBLISHED:
-        ESP_LOGI(TAG, "MQTT_EVENT_PUBLISHED, msg_id=%d", event->msg_id);
-        break;
-
-    case MQTT_EVENT_DATA:
-        ESP_LOGI(TAG, "MQTT_EVENT_DATA");
-        ESP_LOGI(TAG, "TOPIC=%.*s", event->topic_len, event->topic);
-        ESP_LOGI(TAG, "DATA=%.*s", event->data_len, event->data);
-        break;
-
-    case MQTT_EVENT_ERROR:
-        ESP_LOGI(TAG, "MQTT_EVENT_ERROR");
-
-        // if (event->error_handle->error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT) {
-        //     log_error_if_nonzero("reported from esp-tls", event->error_handle->esp_tls_last_esp_err);
-        //     log_error_if_nonzero("reported from tls stack", event->error_handle->esp_tls_stack_err);
-        //     log_error_if_nonzero("captured as transport's socket errno",  event->error_handle->esp_transport_sock_errno);
-        //     ESP_LOGI(TAG, "Last errno string (%s)", strerror(event->error_handle->esp_transport_sock_errno));
-        // }
-
-        break;
-
-    default:
-        ESP_LOGI(TAG, "Other event id:%d", event->event_id);
-        break;
-    }
-}
 
 static int mqtt_ready;
-
+static int callback_verified;
 static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data)
 {
     ESP_LOGD(TAG, "Event dispatched from event loop base=%s, event_id=%" PRIi32 "", base, event_id);
@@ -102,13 +44,12 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
     {
     case MQTT_EVENT_CONNECTED:
         ESP_LOGI(TAG, "MQTT_EVENT_CONNECTED");
-        mqtt_ready = 1;
         // msg_id = esp_mqtt_client_publish(client,PLANEFRAME_TOPIC, "helloooo",0,0,false);
+        mqtt_ready = 1;
         // ESP_LOGI(TAG, "sent publish successful, msg_id=%d", msg_id);
         break;
 
     case MQTT_EVENT_DISCONNECTED:
-        mqtt_ready = 0;
         ESP_LOGI(TAG, "MQTT_EVENT_DISCONNECTED");
         break;
 
@@ -132,7 +73,7 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
         sprintf(data,"%.*s",event->data_len, event->data);
         if (strcmp("good",data)== 0)
         {
-            esp_ota_mark_app_valid_cancel_rollback();         
+            callback_verified = 1;
         }
         break;
 
@@ -159,6 +100,7 @@ static char *mac_string;
 static int mac_string_len;
 void init_mqtt()
 {
+    ESP_LOGE(TAG,"beginning mqtt");
     esp_mqtt_client_config_t mqtt_cfg = {
         .broker.address.uri = CONFIG_BROKER_URL,
         .session.last_will.topic = "topic/will",
@@ -179,7 +121,7 @@ void init_mqtt()
     mac = malloc(mac_len);
     esp_efuse_mac_get_default(mac);
     mac_string_len = mac_len * 2;
-    mac_string = malloc(mac_len);
+    mac_string = malloc(mac_string_len);
     for (int i = 0; i < mac_len; i++)
     {
         sprintf(mac_string + i * 2, "%02X", mac[i]);
@@ -188,7 +130,6 @@ void init_mqtt()
     char* replace_string = "ota.%s.ok";
 
     int len = snprintf(NULL,0,replace_string,mac_string);
-    ESP_LOGI(TAG,"it was gonna be %d long", len);
     char * ota_check_topic = malloc(len*sizeof(char));
     sprintf(ota_check_topic,replace_string,mac_string);
 
@@ -215,6 +156,13 @@ int mqtt_is_ready()
 {
     return mqtt_ready;
 }
+
+int is_callback_verified()
+{
+    return callback_verified;
+}
+
+static int update_verified_value = 0;
 
 void enqueue_message(struct mode_s_msg *message)
 {
