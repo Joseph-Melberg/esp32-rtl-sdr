@@ -13,7 +13,9 @@
 #include "usb/usb_host.h"
 #include "driver/gpio.h"
 #include <wifi_config.h>
+#include "waiter.h"
 #include "mqttclient.h"
+#include "ota_handler.h"
 
 #define HOST_LIB_TASK_PRIORITY 2
 #define CLASS_TASK_PRIORITY 3
@@ -214,7 +216,6 @@ void setup_wifi()
         ESP_LOGI(TAG, "waiting for wifi");
     }
 }
-// Task voor knopdetectie
 
 static int ota_checked;
 
@@ -308,12 +309,13 @@ void plane_stuff()
 void setup_mqtt()
 {
     xTaskCreate(mqtt_task, "mqtt_task", 2048, NULL, 10, NULL);
-    while (!mqtt_is_ready())
-    {
-        vTaskDelay(pdMS_TO_TICKS(500));
+    LIMITEDWAIT(10,500,mqtt_is_ready(),TAG,"waiting for mqtt");
+    // while (!mqtt_is_ready())
+    // {
+    //     vTaskDelay(pdMS_TO_TICKS(500));
 
-        ESP_LOGI(TAG, "waiting for mqtt");    
-    }
+    //     ESP_LOGI(TAG, "waiting for mqtt");    
+    // }
 }
 void app_main(void)
 {
@@ -321,6 +323,7 @@ void app_main(void)
     setup_wifi();
     setup_mqtt();
 
-    check_for_ota();
+    do_upgrade();
+    // check_for_ota();
     plane_stuff();
 }

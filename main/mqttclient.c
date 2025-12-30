@@ -13,26 +13,16 @@
 #include "freertos/queue.h"
 // #define CONFIG_BROKER_URL "mqtt://10.0.0.5:1883"
 #define PLANEFRAME_TOPIC "plane"
+#define KEEPALIVE_TOPIC "device/alive"
 
-esp_mqtt_client_config_t mqtt5_cfg = {
-    .broker.address.uri = CONFIG_BROKER_URL,
-    .session.protocol_ver = MQTT_PROTOCOL_V_5,
-    .network.disable_auto_reconnect = true,
-    .credentials.username = "espnode",
-    .credentials.authentication.password = "nonprod",
-    .session.last_will.topic = "topic/will",
-    .session.last_will.msg = "i will leave",
-    .session.last_will.msg_len = 12,
-    .session.last_will.qos = 1,
-    .session.last_will.retain = true,
-};
 static const char *TAG = "mqtt5_example";
 
 static esp_mqtt_client_handle_t client;
 
 
+static volatile int subscription_ready;
 static int mqtt_ready;
-static int callback_verified;
+static volatile int callback_verified;
 static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data)
 {
     ESP_LOGD(TAG, "Event dispatched from event loop base=%s, event_id=%" PRIi32 "", base, event_id);
@@ -55,6 +45,7 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
 
     case MQTT_EVENT_SUBSCRIBED:
         ESP_LOGI(TAG, "MQTT_EVENT_SUBSCRIBED, msg_id=%d, return code=0x%02x ", event->msg_id, (uint8_t)*event->data);
+        subscription_ready = 1;
         break;
 
     case MQTT_EVENT_UNSUBSCRIBED:
@@ -63,17 +54,23 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
 
     case MQTT_EVENT_PUBLISHED:
         ESP_LOGI(TAG, "MQTT_EVENT_PUBLISHED, msg_id=%d", event->msg_id);
+        printf("DATA=%.*s\r\n", event->data_len, event->data);
         break;
 
     case MQTT_EVENT_DATA:
         ESP_LOGI(TAG, "MQTT_EVENT_DATA");
-        // printf("TOPIC=%.*s\r\n", event->topic_len, event->topic);
-        // printf("DATA=%.*s\r\n", event->data_len, event->data);
+        printf("TOPIC=%.*s\r\n", event->topic_len, event->topic);
+        printf("DATA=%.*s\r\n", event->data_len, event->data);
         char* data = malloc(event->data_len);
         sprintf(data,"%.*s",event->data_len, event->data);
-        if (strcmp("good",data)== 0)
+        if (strcmp("ota_good",data)== 0)
         {
+            ESP_LOGW(TAG, "verified");
             callback_verified = 1;
+        }
+        if (strcmp("restart",data) == 0)
+        {
+            esp_restart();
         }
         break;
 
@@ -98,40 +95,35 @@ static uint8_t *mac;
 static int mac_len;
 static char *mac_string;
 static int mac_string_len;
+void init_mac()
+{
+    mac_len = esp_mac_addr_len_get(ESP_MAC_EFUSE_FACTORY);
+    mac = malloc(mac_len);
+    esp_efuse_mac_get_default(mac);
+    mac_string_len = mac_len * 2;
+    mac_string = malloc(mac_string_len+1);
+    for (int i = 0; i < mac_len; i++)
+    {
+        sprintf(mac_string + i * 2, "%02X", mac[i]);
+    }
+}
 void init_mqtt()
 {
+    init_mac();
     ESP_LOGE(TAG,"beginning mqtt");
     esp_mqtt_client_config_t mqtt_cfg = {
         .broker.address.uri = CONFIG_BROKER_URL,
-        .session.last_will.topic = "topic/will",
-        .session.last_will.msg = "i will leave",
-        .session.last_will.msg_len = 12,
+        .session.last_will.topic = "device/died",
+        .session.last_will.msg = mac_string,
+        .session.last_will.msg_len = 0,
         .session.last_will.qos = 1,
         .session.last_will.retain = true,
-        // .credentials.username = "espnode",
-        // .credentials.authentication.password = "nonprod",
-        // .broker.address.uri = "mqtt://test.mosquitto.org:1883",
+        .session.keepalive = 60
     };
     xFrameQueue = xQueueCreate(5, sizeof(struct transfer_message));
     client = esp_mqtt_client_init(&mqtt_cfg);
     esp_mqtt_client_register_event(client, ESP_EVENT_ANY_ID, mqtt_event_handler, NULL);
     esp_mqtt_client_start(client);
-
-    mac_len = esp_mac_addr_len_get(ESP_MAC_EFUSE_FACTORY);
-    mac = malloc(mac_len);
-    esp_efuse_mac_get_default(mac);
-    mac_string_len = mac_len * 2;
-    mac_string = malloc(mac_string_len);
-    for (int i = 0; i < mac_len; i++)
-    {
-        sprintf(mac_string + i * 2, "%02X", mac[i]);
-    }
-
-    char* replace_string = "ota.%s.ok";
-
-    int len = snprintf(NULL,0,replace_string,mac_string);
-    char * ota_check_topic = malloc(len*sizeof(char));
-    sprintf(ota_check_topic,replace_string,mac_string);
 
     while(!mqtt_ready)
     {
@@ -140,6 +132,13 @@ void init_mqtt()
         ESP_LOGI(TAG, "waiting for mqtt");    
     }
 
+    ESP_LOGI(TAG, "waiting for mqtt %s", mac_string);    
+    char* replace_string = "out/%s";
+
+    int len = snprintf(NULL,0,replace_string,mac_string);
+    char * ota_check_topic = malloc(len*sizeof(char)+1);
+    sprintf(ota_check_topic,replace_string,mac_string);
+    ESP_LOGI(TAG, "top ic now %s", ota_check_topic);    
     
     int id = esp_mqtt_client_subscribe_single(client, ota_check_topic,1);
     if (id < 0)
@@ -147,7 +146,14 @@ void init_mqtt()
         ESP_LOGW(TAG,"couldn't subscribe? %d", id);
         esp_restart();   
     }
-    int msg_id = esp_mqtt_client_publish(client, "ota.check", mac_string, 0, 0, 0);
+
+    while(!subscription_ready)
+{
+        vTaskDelay(pdMS_TO_TICKS(500));
+         
+        ESP_LOGW(TAG,"couldn't heard? %d", subscription_ready);
+}
+    int msg_id = esp_mqtt_client_publish(client, "device/check", mac_string, 0, 0, 0);
     ESP_LOGI(TAG, "sent publish successful, msg_id=%d", msg_id);
 
 }
@@ -180,9 +186,19 @@ void enqueue_message(struct mode_s_msg *message)
     }
 }
 
+void mqtt_keep_alive_task()
+{
+    while(true)
+    {
+        printf("Sending keepalive\n");
+        int msg_id = esp_mqtt_client_publish(client, KEEPALIVE_TOPIC, "alive",0, 0, false);
+        vTaskDelay(pdMS_TO_TICKS(30*1000));
+    }
+}
 void mqtt_task()
 {
     init_mqtt();
+        xTaskCreate(&mqtt_keep_alive_task, "keep_alive_task", 2048, NULL, 5, NULL);
     while (true)
     {
         struct transfer_message message;
@@ -194,7 +210,7 @@ void mqtt_task()
         {
             // fprintf(stdout, "%02X", mac[i]);
             // sprintf(outt + i * 2, "%c", mac_string[i]);
-            outt[i] = mac[i];
+            outt[i] = mac_string[i];
         }
         outt[mac_string_len] = ':';
         for (int i = 0; i < message.msgbits / 8; i++)
@@ -216,8 +232,10 @@ void mqtt_task()
             // ESP_LOGI(TAG, "also sent publish successful, msg_id=%d", msg_id);
             //  int msg_id = esp_mqtt_client_publish(client, PLANEFRAME_TOPIC, outt, mac_len*2+(message.msgbits/8), 0, false);
         }
+        
     }
 }
+
 
 void send_mqtt(char *message)
 {
